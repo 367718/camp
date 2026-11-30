@@ -35,6 +35,7 @@ pub fn entries(request: &mut Request) -> Result<(), Box<dyn Error>> {
             .as_os_str()
             .as_encoded_bytes();
         
+        // TODO: replace with <slice>.rsplit_once in the future (https://github.com/rust-lang/rust/issues/112811)
         let (container, file_name) = bytes
             .iter()
             .rposition(|&byte| byte == MAIN_SEPARATOR as u8)

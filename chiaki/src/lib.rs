@@ -11,6 +11,7 @@ use std::{
 pub struct List {
     path: PathBuf,
     content: Vec<u8>,
+    max_size: u64,
 }
 
 pub struct ListEntries<'c> {
@@ -61,8 +62,8 @@ impl List {
         let metadata = file.metadata()
             .map_err(|error| Error::new(error.kind(), format!("Failed to query metadata for list file '{}': {}", path.display(), error)))?;
         
-        if metadata.file_type().is_symlink() {
-            return Err(Error::new(ErrorKind::InvalidInput, "Symlinks are not supported"));
+        if ! metadata.file_type().is_file() {
+            return Err(Error::new(ErrorKind::InvalidInput, "Invalid file type"));
         }
         
         if metadata.len() > max_size {
@@ -88,7 +89,7 @@ impl List {
         
         // -------------------- response --------------------
         
-        Ok(Self { path, content })
+        Ok(Self { path, content, max_size })
     }
     
     
@@ -113,11 +114,21 @@ impl List {
             return Ok(());
         }
         
-        let entries = self.iter()
-            .filter(|entry| entry.tag != tag)
-            .chain(Some(ListEntry { tag, value }));
+        let new_entries = || {
+            self.iter()
+                .filter(|entry| entry.tag != tag)
+                .chain(Some(ListEntry { tag, value }))
+        };
         
-        Self::commit(&self.path, entries)
+        let new_size = new_entries()
+            .map(|entry| serdes::serialized_size(&entry))
+            .fold(0_u64, u64::saturating_add);
+        
+        if new_size > self.max_size {
+            return Err(Error::new(ErrorKind::InvalidInput, format!("Maximum list size would be exceeded ({} > {})", new_size, self.max_size)));
+        }
+        
+        Self::commit(&self.path, new_entries())
     }
     
     pub fn delete(self, tag: &[u8]) -> io::Result<()> {
@@ -125,17 +136,17 @@ impl List {
             return Ok(());
         }
         
-        let entries = self.iter()
+        let new_entries = self.iter()
             .filter(|entry| entry.tag != tag);
         
-        Self::commit(&self.path, entries)
+        Self::commit(&self.path, new_entries)
     }
     
     
     // -------------------- helpers --------------------
     
     
-    fn commit<'c>(list_path: &Path, mut entries: impl Iterator<Item = ListEntry<'c>>) -> io::Result<()> {
+    fn commit<'c>(list_path: &Path, mut new_entries: impl Iterator<Item = ListEntry<'c>>) -> io::Result<()> {
         let temp_path = chikuwa::EphemeralPath::from(list_path.with_added_extension("tmp"));
         
         let temp_file = File::options()
@@ -146,13 +157,16 @@ impl List {
         
         let mut writer = BufWriter::new(temp_file);
         
-        entries.try_for_each(|entry| serdes::serialize(&mut writer, &entry))?;
+        new_entries.try_for_each(|entry| serdes::serialize(&mut writer, &entry))?;
         
         // `flush` is called internally, which may fail
         let temp_file = writer.into_inner()?;
         
         // commit data to hardware
         temp_file.sync_data()?;
+        
+        // close file handle as soon as possible
+        drop(temp_file);
         
         // attempt to update list file atomically
         fs::rename(&temp_path, list_path)?;

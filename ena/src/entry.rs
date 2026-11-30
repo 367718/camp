@@ -108,6 +108,8 @@ impl<'r> FilesEntry<'r> {
         
         // -------------------- move --------------------
         
+        // TODO: replace with <fs>::rename_noreplace in the future (https://github.com/rust-lang/rust/issues/161427)
+        
         // SAFETY:
         // 1. `current_path_wide.as_ptr()` points to a null-terminated wide string that remains alive and immutable for the duration of the call
         // 2. `target_path_wide.as_ptr()` points to a null-terminated wide string that remains alive and immutable for the duration of the call

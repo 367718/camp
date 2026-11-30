@@ -2,6 +2,12 @@ use std::io::{ self, Write };
 
 use crate::ListEntry;
 
+const HEADER_SIZE: usize = size_of::<u16>() * 2; // value + tag_size
+
+pub fn serialized_size(entry: &ListEntry) -> u64 {
+    (HEADER_SIZE + entry.tag.len()) as u64
+}
+
 pub fn serialize(writer: &mut impl Write, entry: &ListEntry) -> io::Result<()> {
     // -------------------- header --------------------
     
@@ -25,7 +31,7 @@ pub fn serialize(writer: &mut impl Write, entry: &ListEntry) -> io::Result<()> {
 pub fn deserialize(data: &[u8]) -> Option<(ListEntry<'_>, &[u8])> {
     // -------------------- header --------------------
     
-    let (header, rest) = data.split_first_chunk::<4>()?;
+    let (header, rest) = data.split_first_chunk::<HEADER_SIZE>()?;
     
     let value = u16::from_le_bytes([header[0], header[1]]);
     let tag_size = u16::from_le_bytes([header[2], header[3]]);
