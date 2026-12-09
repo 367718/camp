@@ -11,7 +11,8 @@ impl WinHttpHandle {
     
     /// # Safety
     ///
-    /// `inner` is a valid, open `HINTERNET` handle whose exclusive ownership is transferred
+    /// `inner` is a valid, open `HINTERNET` handle whose exclusive ownership is transferred and belongs to a synchronous `Session` (no pending async operations)
+    /// any parent `HINTERNET` handle must outlive the `WinHttpHandle` (not be closed before `WinHttpHandle` is dropped)
     pub(crate) unsafe fn from_raw(inner: NonNull<c_void>) -> Self {
         Self(inner)
     }
@@ -26,9 +27,9 @@ impl Drop for WinHttpHandle {
     
     fn drop(&mut self) {
         // SAFETY:
-        // 1. `self.0` is guaranteed to be a valid, non-null `HINTERNET` handle initialized by a WinHTTP creation function
+        // 1. `self.0` is guaranteed to be a valid, open `HINTERNET` handle
         // 2. ownership of the raw handle belongs exclusively to this `WinHttpHandle` instance
-        // 3. `drop` runs only once, when the handle goes out of scope, preventing double-close bugs
+        // 3. it is guaranteed that no operation is in progress since `WinHttpHandle` is `!Send + !Sync` and `Session` is synchronous (no `WINHTTP_FLAG_ASYNC`)
         unsafe {
             
             sys::WinHttpCloseHandle(

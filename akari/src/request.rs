@@ -5,11 +5,11 @@ use std::{
 
 use crate::{
     sys, last_winhttp_error,
-    WinHttpHandle, Connection, Response,
+    WinHttpHandle, Connection, Url, Response,
 };
 
-// INVARIANT: drop order required by the WinHTTP API, do not rearrange
-// handle -> connection
+// INVARIANT: drop order required by the WinHTTP API (`handle` -> `connection`), do not rearrange
+// struct members drop from top to bottom
 pub struct Request<'s> {
     handle: WinHttpHandle,
     #[allow(dead_code)]
@@ -18,23 +18,22 @@ pub struct Request<'s> {
 
 impl<'s> Request<'s> {
     
-    pub(crate) fn open(connection: Connection<'s>, path: &[u16]) -> io::Result<Self> {
+    pub(crate) fn open(connection: Connection<'s>, url: &Url) -> io::Result<Self> {
         // -------------------- open request --------------------
         
         // enables TLS usage
         let flags = sys::WINHTTP_FLAG_SECURE;
         
         // SAFETY:
-        // 1. `connection.handle.as_raw()` is a valid `HINTERNET` connection handle whose lifetime is guaranteed by the owned `Connection`
-        // 2. `path.as_ptr()` points to a null-terminated wide string that remains alive and immutable for the duration of the call
-        // 3. passing `null` for `pwsz_verb`, `pwsz_version`, `pwsz_referrer`, and `ppwsz_accept_types` selects standard WinHTTP API defaults
-        // 4. `flags` is a valid option defined by the WinHTTP API
+        // 1. `connection.handle.as_raw()` is a valid, open `HINTERNET` connection handle
+        // 2. `url.path().as_ptr()` points to a null-terminated wide string, guaranteed by `&Url`, valid for reads for the duration of the call
+        // 3. `pwsz_verb`, `pwsz_version`, `pwsz_referrer`, and `ppwsz_accept_types` as `null` is valid per the WinHTTP API
         let result = unsafe {
             
             sys::WinHttpOpenRequest(
                 connection.handle.as_raw(),
                 ptr::null(), // default http verb: GET
-                path.as_ptr(), // automatically escaped by WinHTTP as long as `WINHTTP_FLAG_ESCAPE_DISABLE` is not set
+                url.path().as_ptr(), // automatically escaped by WinHTTP since `WINHTTP_FLAG_ESCAPE_DISABLE` is not set
                 ptr::null(), // HTTP/1.1 by default, overridden by HTTP/2 set in `session`
                 ptr::null(), // no referer
                 ptr::null(), // no accept header
@@ -44,7 +43,7 @@ impl<'s> Request<'s> {
         };
         
         let handle = match NonNull::new(result) {
-            // SAFETY: `result` is a uniquely owned, valid, open request handle
+            // SAFETY: `result` is a uniquely owned, valid, open, synchronous request handle, and `Connection` outlives it
             Some(result) => unsafe { WinHttpHandle::from_raw(result) },
             None => return Err(last_winhttp_error()),
         };
@@ -57,11 +56,9 @@ impl<'s> Request<'s> {
         // -------------------- send request --------------------
         
         // SAFETY:
-        // 1. `self.handle.as_raw()` is a valid, open `HINTERNET` request handle (guaranteed non-null by `WinHttpHandle`)
-        // 2. `null` for `lpsz_headers` and `0` for `dw_headers_length` are valid if no additional headers are to be sent
-        // 3. `null` for `lp_optional` and `0` for `dw_optional_length` are valid if no body is to be sent
-        // 4. `dw_total_length` as `0` is valid as no body is to be sent
-        // 5. `dw_context` as `0` is valid and signals that no context is associated with the request
+        // 1. `self.handle.as_raw()` is a valid, open `HINTERNET` request handle
+        // 2. `lpsz_headers` as `null` with `dw_headers_length` as `0` is valid per the WinHTTP API
+        // 3. `lp_optional` as `null` with `dw_optional_length` as `0` is valid per the WinHTTP API
         let result = unsafe {
             
             sys::WinHttpSendRequest(
@@ -83,8 +80,8 @@ impl<'s> Request<'s> {
         // -------------------- receive response --------------------
         
         // SAFETY:
-        // 1. `self.handle.as_raw()` is a valid, open `HINTERNET` request handle (guaranteed non-null by `WinHttpHandle`)
-        // 2. `lp_reserved` as `null` is required by the WinHTTP API
+        // 1. `self.handle.as_raw()` is a valid, open `HINTERNET` request handle
+        // 2. `lp_reserved` must be `null` per the WinHTTP API
         let result = unsafe {
             
             sys::WinHttpReceiveResponse(
@@ -99,7 +96,7 @@ impl<'s> Request<'s> {
         }
         
         // `connection` is kept alive to prevent its `handle` getting closed
-        Response::new(self.handle, self.connection)
+        Response::new(self.connection, self.handle)
     }
     
 }

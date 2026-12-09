@@ -35,8 +35,8 @@ impl Client {
     pub fn get(&self, resource: &str) -> io::Result<Response<'_>> {
         let url = Url::try_from(resource)?;
         
-        let connection = Connection::open(&self.session, &url.host, url.port)?;
-        let request = Request::open(connection, &url.path)?;
+        let connection = Connection::open(&self.session, &url)?;
+        let request = Request::open(connection, &url)?;
         
         request.send()
     }

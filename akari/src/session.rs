@@ -30,10 +30,8 @@ impl Session {
         let access_type = sys::WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY;
         
         // SAFETY:
-        // 1. `agent_wide.as_ptr()` points to a null-terminated wide string that remains alive and immutable for the duration of the call
-        // 2. `access_type` is a valid option defined by the WinHTTP API
-        // 3. `null` is valid for `psz_proxy_w` and `psz_proxy_bypass_w` per the WinHTTP API when not specifying a named proxy
-        // 4. `dw_flags` as `0` is valid and selects standard WinHTTP API defaults
+        // 1. `agent_wide.as_ptr()` points to a null-terminated wide string valid for reads for the duration of the call
+        // 2. `psz_proxy_w` and `psz_proxy_bypass_w` as `null` are valid since `WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY` is set
         let result = unsafe {
             
             sys::WinHttpOpen(
@@ -47,14 +45,14 @@ impl Session {
         };
         
         let handle = match NonNull::new(result) {
-            // SAFETY: `result` is a uniquely owned, valid, open session handle
+            // SAFETY: `result` is a uniquely owned, valid, open, synchronous session handle
             Some(result) => unsafe { WinHttpHandle::from_raw(result) },
             None => return Err(last_winhttp_error()),
         };
         
         // -------------------- set timeouts --------------------
         
-        // SAFETY: `handle.as_raw()` is a valid, open `HINTERNET` session handle (guaranteed non-null by `WinHttpHandle`)
+        // SAFETY: `handle.as_raw()` is a valid, open `HINTERNET` session handle
         let result = unsafe {
             
             sys::WinHttpSetTimeouts(
@@ -81,10 +79,9 @@ impl Session {
         let buffer = sys::WINHTTP_PROTOCOL_FLAG_HTTP2;
         
         // SAFETY:
-        // 1. `handle.as_raw()` is a valid, open `HINTERNET` session handle (guaranteed non-null by `WinHttpHandle`)
-        // 2. `option` is a valid option defined by the WinHTTP API
-        // 3. `(&raw const buffer).cast::<c_void>()` points to a live, properly aligned `u32`
-        // 4. `size_of_val(&buffer)` matches the size in bytes of `buffer`, preventing out-of-bounds reads
+        // 1. `handle.as_raw()` is a valid, open `HINTERNET` session handle
+        // 2. `buffer` as a `u32` value is valid when setting `WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL`
+        // 3. `(&raw const buffer).cast::<c_void>()` points to a live, properly aligned `u32` valid for reads of `size_of_val(&buffer)` bytes
         let result = unsafe {
             
             sys::WinHttpSetOption(
@@ -109,10 +106,9 @@ impl Session {
         let buffer = sys::WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
         
         // SAFETY:
-        // 1. `handle.as_raw()` is a valid, open `HINTERNET` session handle (guaranteed non-null by `WinHttpHandle`)
-        // 2. `option` is a valid option defined by the WinHTTP API
-        // 3. `(&raw const buffer).cast::<c_void>()` points to a live, properly aligned `u32`
-        // 4. `size_of_val(&buffer)` matches the size in bytes of `buffer`, preventing out-of-bounds reads
+        // 1. `handle.as_raw()` is a valid, open `HINTERNET` session handle
+        // 2. `buffer` as a `u32` value is valid when setting `WINHTTP_OPTION_REDIRECT_POLICY`
+        // 3. `(&raw const buffer).cast::<c_void>()` points to a live, properly aligned `u32` valid for reads of `size_of_val(&buffer)` bytes
         let result = unsafe {
             
             sys::WinHttpSetOption(
@@ -140,10 +136,9 @@ impl Session {
         let buffer = sys::WINHTTP_DECOMPRESSION_FLAG_GZIP | sys::WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
         
         // SAFETY:
-        // 1. `handle.as_raw()` is a valid, open `HINTERNET` session handle (guaranteed non-null by `WinHttpHandle`)
-        // 2. `option` is a valid option defined by the WinHTTP API
-        // 3. `(&raw const buffer).cast::<c_void>()` points to a live, properly aligned `u32`
-        // 4. `size_of_val(&buffer)` matches the size in bytes of `buffer`, preventing out-of-bounds reads
+        // 1. `handle.as_raw()` is a valid, open `HINTERNET` session handle
+        // 2. `buffer` as a `u32` value is valid when setting `WINHTTP_OPTION_DECOMPRESSION`
+        // 3. `(&raw const buffer).cast::<c_void>()` points to a live, properly aligned `u32` valid for reads of `size_of_val(&buffer)` bytes
         let result = unsafe {
             
             sys::WinHttpSetOption(

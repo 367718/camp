@@ -5,7 +5,7 @@ use std::{
 
 use crate::{
     sys, last_winhttp_error,
-    WinHttpHandle, Session,
+    WinHttpHandle, Session, Url,
 };
 
 pub(crate) struct Connection<'s> {
@@ -16,24 +16,23 @@ pub(crate) struct Connection<'s> {
 
 impl<'s> Connection<'s> {
     
-    pub(crate) fn open(session: &'s Session, host: &[u16], port: u16) -> io::Result<Self> {
+    pub(crate) fn open(session: &'s Session, url: &Url) -> io::Result<Self> {
         // SAFETY:
-        // 1. `session.handle.as_raw()` is a valid `HINTERNET` session handle whose lifetime is guaranteed by the borrowed `&Session`
-        // 2. `host.as_ptr()` points to a null-terminated wide string that remains alive and immutable for the duration of the call
-        // 3. `dw_reserved` as `0` is required by the WinHTTP API
+        // 1. `session.handle.as_raw()` is a valid, open `HINTERNET` session handle
+        // 2. `url.host().as_ptr()` points to a null-terminated wide string, guaranteed by `&Url`, valid for reads for the duration of the call
         let result = unsafe {
             
             sys::WinHttpConnect(
                 session.handle.as_raw(),
-                host.as_ptr(),
-                port,
+                url.host().as_ptr(),
+                url.port(),
                 0, // reserved
             )
             
         };
         
         let handle = match NonNull::new(result) {
-            // SAFETY: `result` is a uniquely owned, valid, open connection handle
+            // SAFETY: `result` is a uniquely owned, valid, open, synchronous connection handle, and `Session` outlives it
             Some(result) => unsafe { WinHttpHandle::from_raw(result) },
             None => return Err(last_winhttp_error()),
         };

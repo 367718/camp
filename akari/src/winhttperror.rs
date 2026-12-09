@@ -20,9 +20,7 @@ pub fn last_winhttp_error() -> Error {
     
     let module_wide = chikuwa::win_string("winhttp.dll").unwrap();
     
-    // SAFETY:
-    // 1. `module_wide.as_ptr()` points to a null-terminated wide string that remains alive and immutable for the duration of the call
-    // 2. on failure, `null` is returned and subsequently checked before using the `FORMAT_MESSAGE_FROM_HMODULE` flag
+    // SAFETY: `module_wide.as_ptr()` points to a null-terminated wide string valid for reads for the duration of the call
     let source = unsafe {
         
         sys::GetModuleHandleW(
@@ -45,13 +43,12 @@ pub fn last_winhttp_error() -> Error {
     let mut buffer = [0_u16; 1024];
     
     // SAFETY:
-    // 1. `source` is either `null` or a valid module handle to `winhttp.dll` which remains loaded for the duration of the process
-    // 2. `message_id` represents the most recent operating system error that occurred on the current thread
-    // 3. `dw_language_id` as `0` is valid and selects the default language search sequence
-    // 4. `buffer.as_mut_ptr()` points to a live, properly aligned stack array valid for writes
-    // 5. `n_size` as `buffer.len()` specifies the capacity in characters rather than bytes, preventing out-of-bounds writes
-    // 6. `arguments` as `null` is valid as long as `FORMAT_MESSAGE_IGNORE_INSERTS` is set
-    // 7. on success, the returned length cannot exceed `n_size`, ensuring slice indexing into `buffer` is within bounds
+    
+    // 1. if `source` is `null`, it is valid since `FORMAT_MESSAGE_FROM_HMODULE` is not set
+    // 2. if `source` is not `null`, it points to a valid module handle to `winhttp.dll` which remains loaded for the duration of the call
+    // 3. `buffer.as_mut_ptr()` points to a live, properly aligned array valid for writes since `FORMAT_MESSAGE_ALLOCATE_BUFFER` is not set
+    // 4. `n_size` as `buffer.len()` specifies the capacity in characters rather than bytes, preventing out-of-bounds writes
+    // 5. `arguments` as `null` is valid since `FORMAT_MESSAGE_IGNORE_INSERTS` is set
     let result = unsafe {
         
         sys::FormatMessageW(

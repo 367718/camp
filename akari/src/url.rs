@@ -6,15 +6,32 @@ use std::{
 
 use crate::{ last_winhttp_error, sys };
 
+// INVARIANT: `host` and `path` are always null-terminated
 pub(crate) struct Url {
-    pub(crate) host: Vec<u16>,
-    pub(crate) port: u16,
-    pub(crate) path: Vec<u16>,
+    host: Vec<u16>,
+    port: u16,
+    path: Vec<u16>,
 }
 
 const SLASH: u16 = 47; // /
 const QUESTION_MARK: u16 = 63; // ?
 const HASH: u16 = 35; // #
+
+impl Url {
+    
+    pub(crate) fn host(&self) -> &[u16] {
+        &self.host
+    }
+    
+    pub(crate) fn port(&self) -> u16 {
+        self.port
+    }
+    
+    pub(crate) fn path(&self) -> &[u16] {
+        &self.path
+    }
+    
+}
 
 impl TryFrom<&str> for Url {
     
@@ -31,16 +48,15 @@ impl TryFrom<&str> for Url {
         // size of `UrlComponents` in bytes, as required by the WinHTTP API
         components.dw_struct_size = u32::try_from(size_of_val(&components)).expect("Unexpected truncation");
         
-        // pointer mode: WinHTTP sets pointers into `url_wide` instead of performing memory allocations or string copies
         components.dw_host_name_length = 1; // populate `lpsz_host_name` and `dw_host_name_length`
         components.dw_url_path_length = 1; // populate `lpsz_url_path` and `dw_url_path_length`
         components.dw_extra_info_length = 1; // populate `lpsz_extra_info` and `dw_extra_info_length`
         
         // SAFETY:
-        // 1. `url_wide.as_ptr()` points to a null-terminated wide string that remains alive and immutable for the duration of the call
-        // 2. `dw_url_length` as `0` is valid and signals that `pwsz_url` is null-terminated
-        // 3. `dw_flags` as `0` is valid and signals that no special flags are to be used to control the operation
-        // 4. `&raw mut components` points to a properly aligned, size-initialized `UrlComponents` struct
+        // 1. pointer-returning mode set by having `dw_host_name_length`, `dw_url_path_length`, and `dw_extra_info_length` as `1` and pointers as `null`
+        // 2. `url_wide.as_ptr()` points to a null-terminated wide string valid for reads for the duration of the call
+        // 3. `dw_url_length` as `0` is valid and signals that `pwsz_url` (`url_wide`) is null-terminated
+        // 4. `&raw mut components` points to a live, properly aligned, size-initialized `UrlComponents` struct valid for reads and writes for the duration of the call
         let result = unsafe {
             
             sys::WinHttpCrackUrl(
@@ -70,10 +86,9 @@ impl TryFrom<&str> for Url {
         }
         
         // SAFETY:
-        // 1. `lpsz_host_name` was verified to be non-null and `dw_host_name_length` to be greater than 0
-        // 2. `lpsz_host_name` points to a valid, contiguous sequence of `dw_host_name_length` UTF-16 code units located within `url_wide`
-        // 3. `UrlComponents` length fields are character counts (UTF-16 code units), which matches the element count expected by `slice::from_raw_parts`
-        // 4. `host_utf16_slice` does not escape this function and is immediately copied into `host`
+        // 1. `lpsz_host_name` was verified to be non-null and is properly aligned as it is a pointer into `url_wide`
+        // 2. `lpsz_host_name` points to a valid, contiguous sequence of `dw_host_name_length` UTF-16 code units
+        // 3. `host_utf16_slice` does not outlive `url_wide`
         let host_utf16_slice = unsafe {
             
             slice::from_raw_parts(
@@ -97,10 +112,9 @@ impl TryFrom<&str> for Url {
         let path_utf16_slice = if ! components.lpsz_url_path.is_null() && components.dw_url_path_length > 0 {
             
             // SAFETY:
-            // 1. `lpsz_url_path` was verified to be non-null and `dw_url_path_length` to be greater than 0
-            // 2. `lpsz_url_path` points to a valid, contiguous sequence of `dw_url_path_length` UTF-16 code units located within `url_wide`
-            // 3. `UrlComponents` length fields are character counts (UTF-16 code units), which matches the element count expected by `slice::from_raw_parts`
-            // 4. `path_utf16_slice` does not escape this function and is immediately copied into `path`
+            // 1. `lpsz_url_path` was verified to be non-null and is properly aligned as it is a pointer into `url_wide`
+            // 2. `lpsz_url_path` points to a valid, contiguous sequence of `dw_url_path_length` UTF-16 code units
+            // 3. `path_utf16_slice` does not outlive `url_wide`
             unsafe {
                 
                 slice::from_raw_parts(
@@ -119,10 +133,9 @@ impl TryFrom<&str> for Url {
         let extra_utf16_slice = if ! components.lpsz_extra_info.is_null() && components.dw_extra_info_length > 0 {
             
             // SAFETY:
-            // 1. `lpsz_extra_info` was verified to be non-null and `dw_extra_info_length` to be greater than 0
-            // 2. `lpsz_extra_info` points to a valid, contiguous sequence of `dw_extra_info_length` UTF-16 code units located within `url_wide`
-            // 3. `UrlComponents` length fields are character counts (UTF-16 code units), which matches the element count expected by `slice::from_raw_parts`
-            // 4. `extra_utf16_slice` does not escape this function and is copied into `path`
+            // 1. `lpsz_extra_info` was verified to be non-null and is properly aligned as it is a pointer into `url_wide`
+            // 2. `lpsz_extra_info` points to a valid, contiguous sequence of `dw_extra_info_length` UTF-16 code units
+            // 3. `extra_utf16_slice` does not outlive `url_wide`
             unsafe {
                 
                 slice::from_raw_parts(
@@ -206,9 +219,9 @@ mod tests {
         
         let output = output.unwrap();
         
-        assert_eq!(output.host, chikuwa::win_string("example.com").unwrap());
-        assert_eq!(output.port, 443);
-        assert_eq!(output.path, chikuwa::win_string("/test").unwrap());
+        assert_eq!(output.host(), chikuwa::win_string("example.com").unwrap());
+        assert_eq!(output.port(), 443);
+        assert_eq!(output.path(), chikuwa::win_string("/test").unwrap());
     }
     
     #[test]
@@ -225,9 +238,9 @@ mod tests {
         
         let output = output.unwrap();
         
-        assert_eq!(output.host, chikuwa::win_string("192.168.150.10").unwrap());
-        assert_eq!(output.port, 443);
-        assert_eq!(output.path, chikuwa::win_string("/test").unwrap());
+        assert_eq!(output.host(), chikuwa::win_string("192.168.150.10").unwrap());
+        assert_eq!(output.port(), 443);
+        assert_eq!(output.path(), chikuwa::win_string("/test").unwrap());
     }
     
     #[test]
@@ -244,9 +257,9 @@ mod tests {
         
         let output = output.unwrap();
         
-        assert_eq!(output.host, chikuwa::win_string("192.168.150.10").unwrap());
-        assert_eq!(output.port, 7777);
-        assert_eq!(output.path, chikuwa::win_string("/").unwrap());
+        assert_eq!(output.host(), chikuwa::win_string("192.168.150.10").unwrap());
+        assert_eq!(output.port(), 7777);
+        assert_eq!(output.path(), chikuwa::win_string("/").unwrap());
     }
     
     #[test]
@@ -263,9 +276,9 @@ mod tests {
         
         let output = output.unwrap();
         
-        assert_eq!(output.host, chikuwa::win_string("example.com").unwrap());
-        assert_eq!(output.port, 443);
-        assert_eq!(output.path, chikuwa::win_string("/test?placeholder=no&madeup=yes").unwrap());
+        assert_eq!(output.host(), chikuwa::win_string("example.com").unwrap());
+        assert_eq!(output.port(), 443);
+        assert_eq!(output.path(), chikuwa::win_string("/test?placeholder=no&madeup=yes").unwrap());
     }
     
     #[test]
@@ -282,9 +295,9 @@ mod tests {
         
         let output = output.unwrap();
         
-        assert_eq!(output.host, chikuwa::win_string("example.com").unwrap());
-        assert_eq!(output.port, 443);
-        assert_eq!(output.path, chikuwa::win_string("/test?placeholder=no&madeup=yes").unwrap());
+        assert_eq!(output.host(), chikuwa::win_string("example.com").unwrap());
+        assert_eq!(output.port(), 443);
+        assert_eq!(output.path(), chikuwa::win_string("/test?placeholder=no&madeup=yes").unwrap());
     }
     
     #[test]
@@ -301,9 +314,9 @@ mod tests {
         
         let output = output.unwrap();
         
-        assert_eq!(output.host, chikuwa::win_string("example.com").unwrap());
-        assert_eq!(output.port, 443);
-        assert_eq!(output.path, chikuwa::win_string("/test").unwrap());
+        assert_eq!(output.host(), chikuwa::win_string("example.com").unwrap());
+        assert_eq!(output.port(), 443);
+        assert_eq!(output.path(), chikuwa::win_string("/test").unwrap());
     }
     
     #[test]
@@ -320,9 +333,9 @@ mod tests {
         
         let output = output.unwrap();
         
-        assert_eq!(output.host, chikuwa::win_string("example.com").unwrap());
-        assert_eq!(output.port, 8080);
-        assert_eq!(output.path, chikuwa::win_string("/test").unwrap());
+        assert_eq!(output.host(), chikuwa::win_string("example.com").unwrap());
+        assert_eq!(output.port(), 8080);
+        assert_eq!(output.path(), chikuwa::win_string("/test").unwrap());
     }
     
     #[test]
@@ -369,9 +382,9 @@ mod tests {
         
         let output = output.unwrap();
         
-        assert_eq!(output.host, chikuwa::win_string("example.com").unwrap());
-        assert_eq!(output.port, 443);
-        assert_eq!(output.path, chikuwa::win_string("/test").unwrap());
+        assert_eq!(output.host(), chikuwa::win_string("example.com").unwrap());
+        assert_eq!(output.port(), 443);
+        assert_eq!(output.path(), chikuwa::win_string("/test").unwrap());
     }
     
     #[test]
@@ -403,9 +416,9 @@ mod tests {
         
         let output = output.unwrap();
         
-        assert_eq!(output.host, chikuwa::win_string("example.com").unwrap());
-        assert_eq!(output.port, 443);
-        assert_eq!(output.path, chikuwa::win_string("/test").unwrap());
+        assert_eq!(output.host(), chikuwa::win_string("example.com").unwrap());
+        assert_eq!(output.port(), 443);
+        assert_eq!(output.path(), chikuwa::win_string("/test").unwrap());
     }
     
     #[test]
@@ -422,9 +435,9 @@ mod tests {
         
         let output = output.unwrap();
         
-        assert_eq!(output.host, chikuwa::win_string("example.com").unwrap());
-        assert_eq!(output.port, 443);
-        assert_eq!(output.path, chikuwa::win_string("/").unwrap());
+        assert_eq!(output.host(), chikuwa::win_string("example.com").unwrap());
+        assert_eq!(output.port(), 443);
+        assert_eq!(output.path(), chikuwa::win_string("/").unwrap());
     }
     
     #[test]
@@ -441,9 +454,9 @@ mod tests {
         
         let output = output.unwrap();
         
-        assert_eq!(output.host, chikuwa::win_string("example.com").unwrap());
-        assert_eq!(output.port, 443);
-        assert_eq!(output.path, chikuwa::win_string("/?placeholder=no&madeup=yes").unwrap());
+        assert_eq!(output.host(), chikuwa::win_string("example.com").unwrap());
+        assert_eq!(output.port(), 443);
+        assert_eq!(output.path(), chikuwa::win_string("/?placeholder=no&madeup=yes").unwrap());
     }
     
     #[test]
@@ -460,9 +473,9 @@ mod tests {
         
         let output = output.unwrap();
         
-        assert_eq!(output.host, chikuwa::win_string("example.com").unwrap());
-        assert_eq!(output.port, 443);
-        assert_eq!(output.path, chikuwa::win_string("/").unwrap());
+        assert_eq!(output.host(), chikuwa::win_string("example.com").unwrap());
+        assert_eq!(output.port(), 443);
+        assert_eq!(output.path(), chikuwa::win_string("/").unwrap());
     }
     
 }

@@ -9,8 +9,8 @@ use crate::{
     WinHttpHandle, Connection,
 };
 
-// INVARIANT: drop order required by the WinHTTP API, do not rearrange
-// handle -> connection
+// INVARIANT: drop order required by the WinHTTP API (`handle` -> `connection`), do not rearrange
+// struct members drop from top to bottom
 pub struct Response<'s> {
     handle: WinHttpHandle,
     status_code: u16,
@@ -22,7 +22,9 @@ const READ_BUFFER_MAXIMUM_SIZE: usize = 64 * 1024;
 
 impl<'s> Response<'s> {
     
-    pub(crate) fn new(handle: WinHttpHandle, connection: Connection<'s>) -> io::Result<Self> {
+    // INVARIANT: drop order required by the WinHTTP API (`handle` -> `connection`), do not rearrange
+    // function parameters drop in reverse order
+    pub(crate) fn new(connection: Connection<'s>, handle: WinHttpHandle) -> io::Result<Self> {
         // -------------------- retrieve status_code --------------------
         
         // `WINHTTP_QUERY_STATUS_CODE`: retrieve status code as returned by server
@@ -33,12 +35,12 @@ impl<'s> Response<'s> {
         let mut buffer_length = u32::try_from(size_of_val(&buffer)).expect("Unexpected truncation");
         
         // SAFETY:
-        // 1. `handle.as_raw()` is a valid `HINTERNET` request handle on which `WinHttpReceiveResponse` has successfully completed
-        // 2. `info_level` is a valid option defined by the WinHTTP API
-        // 3. `pwsz_name` as `null` is valid when querying built-in headers selected by `info_level`
+        // 1. `handle.as_raw()` is a valid, open `HINTERNET` request handle
+        // 2. `pwsz_name` as `null` is valid when setting `WINHTTP_QUERY_STATUS_CODE`
+        // 3. `buffer` as a `u32` value is valid when setting `WINHTTP_QUERY_FLAG_NUMBER`
         // 4. `(&raw mut buffer).cast::<c_void>()` points to a live, properly aligned `u32` valid for writes
-        // 5. `&raw mut buffer_length` points to a live `u32` that matches the size in bytes of `buffer`, preventing out-of-bounds writes
-        // 6. `lpdw_index` as `null` is valid and corresponds to the first occurrence of the specified header
+        // 5. `&raw mut buffer_length` points to a live, properly aligned `u32` that matches the size in bytes of `buffer` and is valid for both reads and writes
+        // 6. `lpdw_index` as `null` is valid per the WinHTTP API
         let result = unsafe {
             
             sys::WinHttpQueryHeaders(
@@ -82,10 +84,11 @@ impl Read for Response<'_> {
         let mut number_of_bytes_read: u32 = 0;
         
         // SAFETY:
-        // 1. `self.handle.as_raw()` is a valid, open `HINTERNET` request handle (guaranteed non-null by `WinHttpHandle`)
-        // 2. `buf.as_mut_ptr().cast::<c_void>()` points to a live, non-empty, caller-provided byte slice valid for writes
+        // 1. `self.handle.as_raw()` is a valid, open `HINTERNET` request handle
+        // 2. `buf.as_mut_ptr().cast::<c_void>()` points to a live, writable buffer of `buf.len()` bytes
         // 3. `number_of_bytes_to_read` cannot exceed `buf` length, preventing out-of-bounds writes
         // 4. `&raw mut number_of_bytes_read` points to a live, properly aligned `u32` valid for writes
+        // 5. `Session` is synchronous (no `WINHTTP_FLAG_ASYNC`), so WinHTTP does not retain pointers after returning
         let result = unsafe {
             
             sys::WinHttpReadData(
