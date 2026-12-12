@@ -138,7 +138,7 @@ impl<'s> Response<'s> {
         let mut bytes_sent: u32 = 0;
         
         // SAFETY:
-        //  1. `server.queue_handle()` is a valid request queue handle whose lifetime is guaranteed by the borrowed `&'s Server`
+        //  1. `server.queue_handle()` is a valid request queue handle whose lifetime is guaranteed by the borrowed `&Server`
         //  2. `request_id` is a valid id obtained from `HttpReceiveHttpRequest` corresponding to a still-alive request
         //  3. `flags` is a valid option defined by the http.sys API
         //  4. `entity_chunk_count` as `chunks.len()` matches the number of `HttpDataChunk` structs to be sent
@@ -175,7 +175,7 @@ impl<'s> Response<'s> {
     fn disconnect(server: &Server, request_id: u64) {
         // SAFETY:
         // 1. `server.queue_handle()` is a valid request queue handle whose lifetime is guaranteed by the borrowed `&Server`
-        // 2. `request_id` is a valid id obtained from `HttpReceiveHttpRequest` corresponding to a still-alive request
+        // 2. `request_id` is a valid id obtained from `HttpReceiveHttpRequest`
         // 3. `p_overlapped` as `null` ensures synchronous execution
         unsafe {
             

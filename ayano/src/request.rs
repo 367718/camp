@@ -42,7 +42,8 @@ impl<'s> Request<'s> {
     
     
     pub fn verb(&self) -> Option<&'static str> {
-        let headers_data = Self::headers_data(&self.headers);
+        // SAFETY: `self.headers` was allocated in `read_headers` with `REQUEST_HEADERS_SIZE_LIMIT` and populated by `HttpReceiveHttpRequest`
+        let headers_data = unsafe { Self::headers_data(&self.headers) };
         
         match headers_data.verb {
             sys::HTTP_VERB_GET => Some("GET"),
@@ -52,19 +53,19 @@ impl<'s> Request<'s> {
     }
     
     pub fn path(&self) -> Option<String> {
-        let headers_data = Self::headers_data(&self.headers);
+        // SAFETY: `self.headers` was allocated in `read_headers` with `REQUEST_HEADERS_SIZE_LIMIT` and populated by `HttpReceiveHttpRequest`
+        let headers_data = unsafe { Self::headers_data(&self.headers) };
         let cooked_url = &headers_data.cooked_url;
         
-        if cooked_url.p_abs_path.is_null() || cooked_url.abs_path_length == 0 || cooked_url.abs_path_length % 2 != 0 {
+        if cooked_url.p_abs_path.is_null() || ! cooked_url.p_abs_path.is_aligned() || cooked_url.abs_path_length == 0 || cooked_url.abs_path_length % 2 != 0 {
             return None;
         }
         
         // SAFETY:
-        // 1. `p_abs_path` was verified to be non-null
+        // 1. `p_abs_path` was verified to be non-null and 2-byte aligned and points to a valid, contiguous sequence of `abs_path_length` bytes within `self.headers`
         // 2. `abs_path_length` was verified to be greater than `0` and an even number of bytes
-        // 3. `p_abs_path` points to a valid, contiguous sequence of `abs_path_length` bytes located within `self.headers`
-        // 4. `HttpCookedUrl` length fields are byte counts that, divided by `mem::size_of::<u16>()`, matches the element count expected by `slice::from_raw_parts`
-        // 5. `path_utf16_slice` does not escape this function and is converted into an owned `String`
+        // 3. `HttpCookedUrl` length fields are byte counts that, divided by `mem::size_of::<u16>()`, match the element count expected by `slice::from_raw_parts`
+        // 4. `path_utf16_slice` does not outlive `self.headers`
         let path_utf16_slice = unsafe {
             
             slice::from_raw_parts(
@@ -78,7 +79,8 @@ impl<'s> Request<'s> {
     }
     
     pub fn form_field<'r, 'p>(&'r self, param: &'p [u8]) -> FormField<'r, 'p> {
-        let headers_data = Self::headers_data(&self.headers);
+        // SAFETY: `self.headers` was allocated in `read_headers` with `REQUEST_HEADERS_SIZE_LIMIT` and populated by `HttpReceiveHttpRequest`
+        let headers_data = unsafe { Self::headers_data(&self.headers) };
         let header_value = &headers_data.headers.known_headers[sys::HTTP_HEADER_CONTENT_TYPE];
         
         let content_type_raw_slice = if ! header_value.p_raw_value.is_null() && header_value.raw_value_length > 0 {
@@ -117,7 +119,8 @@ impl<'s> Request<'s> {
         
         self.answered = true;
         
-        let request_id = Self::headers_data(&self.headers).request_id;
+        // SAFETY: `self.headers` was allocated in `read_headers` with `REQUEST_HEADERS_SIZE_LIMIT` and populated by `HttpReceiveHttpRequest`
+        let request_id = unsafe { Self::headers_data(&self.headers) }.request_id;
         let response = Response::new(self.server, request_id, status, content, cache)?;
         
         Ok(response)
@@ -158,8 +161,8 @@ impl<'s> Request<'s> {
         
         // capacity of the supplied buffer was insufficient
         if result == sys::ERROR_MORE_DATA {
-            // guaranteed to have been populated
-            let request_id = Self::headers_data(&buffer).request_id;
+            // SAFETY: `buffer` was allocated with `REQUEST_HEADERS_SIZE_LIMIT` and `request_id` is guaranteed to have been populated by `HttpReceiveHttpRequest`
+            let request_id = unsafe { Self::headers_data(&buffer) }.request_id;
             Self::abort(server, request_id, 431);
             return Err(Error::new(ErrorKind::InvalidData, "Request headers exceeded maximum allowable size"));
         }
@@ -172,7 +175,8 @@ impl<'s> Request<'s> {
         
         // -------------------- incompatible HTTP version --------------------
         
-        let data = Self::headers_data(&buffer);
+        // SAFETY: `buffer` was allocated with `REQUEST_HEADERS_SIZE_LIMIT` and populated by `HttpReceiveHttpRequest`
+        let data = unsafe { Self::headers_data(&buffer) };
         
         // HTTP version requested is not supported
         if data.version != sys::HTTP_VERSION_1_1 {
@@ -186,7 +190,8 @@ impl<'s> Request<'s> {
     fn read_body(server: &Server, headers: &[u64]) -> io::Result<Vec<u8>> {
         let mut buffer = Vec::new();
         
-        let headers_data = Self::headers_data(headers);
+        // SAFETY: `headers` was allocated in `read_headers` with `REQUEST_HEADERS_SIZE_LIMIT` and populated by `HttpReceiveHttpRequest`
+        let headers_data = unsafe { Self::headers_data(headers) };
         
         if (headers_data.flags & sys::HTTP_REQUEST_FLAG_MORE_ENTITY_BODY_EXISTS) != 0 {
             
@@ -255,15 +260,6 @@ impl<'s> Request<'s> {
         Ok(buffer)
     }
     
-    fn headers_data(headers: &[u64]) -> &sys::HttpRequestV2 {
-        // SAFETY:
-        // 1. `headers.as_ptr()` is non-null and aligned to 8 bytes (`u64`), which matches the 8-byte alignment required by `HttpRequestV2`
-        // 2. the memory slice is guaranteed to be at least `size_of::<sys::HttpRequestV2>()` bytes in length
-        // 3. all bytes are initialized and valid for integer primitives and raw pointers
-        // 4. `&HttpRequestV2` lifetime is tied to `headers`
-        unsafe { &*headers.as_ptr().cast::<sys::HttpRequestV2>() }
-    }
-    
     fn abort(server: &Server, request_id: u64, status: u16) {
         // SAFETY: all-zero bit patterns are valid for structs that consist entirely of integer primitives and raw pointers
         let mut response: sys::HttpResponseV2 = unsafe { mem::zeroed() };
@@ -278,9 +274,9 @@ impl<'s> Request<'s> {
         
         // SAFETY:
         //  1. `server.queue_handle()` is a valid request queue handle whose lifetime is guaranteed by the borrowed `&Server`
-        //  2. `request_id` is a valid id obtained from `HttpReceiveHttpRequest` corresponding to a still-alive request
+        //  2. `request_id` is a valid id obtained from `HttpReceiveHttpRequest`
         //  3. `flags` is a valid option defined by the http.sys API
-        //  4. `&raw const response` points to a properly aligned `HttpResponseV2` whose referenced header buffers are valid and readable
+        //  4. `&raw const response` points to a live, properly aligned `HttpResponseV2` with no referenced header buffers
         //  5. `p_cache_policy` as `null` is valid and selects standard http.sys defaults
         //  6. `&raw mut bytes_sent` points to a live, properly aligned `u32` valid for writes
         //  7. `p_reserved1` as `null` is required by the http.sys API
@@ -305,18 +301,34 @@ impl<'s> Request<'s> {
         };
     }
     
+    /// # Safety
+    ///
+    /// 1. `size_of_val(buffer)` must be greater than or equal to `size_of::<sys::HttpRequestV2>()`
+    /// 2. `buffer` holds `HttpRequestV2` data populated by `HttpReceiveHttpRequest`
+    unsafe fn headers_data(buffer: &[u64]) -> &sys::HttpRequestV2 {
+        // SAFETY:
+        // 1. `buffer.as_ptr()` is non-null and aligned to 8 bytes (`u64`), which matches the 8-byte alignment required by `HttpRequestV2`
+        // 2. `size_of_val(buffer) >= size_of::<sys::HttpRequestV2>()` is guaranteed by the caller
+        // 3. all bytes in `&[u64]` are initialized and valid for integer primitives and raw pointers
+        // 4. `&HttpRequestV2` lifetime is tied to `buffer`
+        unsafe { &*buffer.as_ptr().cast::<sys::HttpRequestV2>() }
+    }
+    
 }
 
 impl Drop for Request<'_> {
     
     fn drop(&mut self) {
-        if self.answered {
-            return;
-        }
         
         // unaswered request; assume error and close connection
-        let request_id = Self::headers_data(&self.headers).request_id;
-        Self::abort(self.server, request_id, 500);
+        if ! self.answered {
+            
+            // SAFETY: `self.headers` was allocated in `read_headers` with `REQUEST_HEADERS_SIZE_LIMIT` and populated by `HttpReceiveHttpRequest`
+            let request_id = unsafe { Self::headers_data(&self.headers) }.request_id;
+            Self::abort(self.server, request_id, 500);
+            
+        }
+        
     }
     
 }
