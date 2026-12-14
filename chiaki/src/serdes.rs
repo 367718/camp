@@ -4,11 +4,11 @@ use crate::ListEntry;
 
 const HEADER_SIZE: usize = size_of::<u16>() * 2; // value + tag_size
 
-pub fn serialized_size(entry: &ListEntry) -> u64 {
+pub(crate) fn serialized_size(entry: &ListEntry) -> u64 {
     (HEADER_SIZE + entry.tag.len()) as u64
 }
 
-pub fn serialize(writer: &mut impl Write, entry: &ListEntry) -> io::Result<()> {
+pub(crate) fn serialize(writer: &mut impl Write, entry: &ListEntry) -> io::Result<()> {
     // -------------------- header --------------------
     
     let tag_size = u16::try_from(entry.tag.len())
@@ -28,7 +28,7 @@ pub fn serialize(writer: &mut impl Write, entry: &ListEntry) -> io::Result<()> {
     Ok(())
 }
 
-pub fn deserialize(data: &[u8]) -> Option<(ListEntry<'_>, &[u8])> {
+pub(crate) fn deserialize(data: &[u8]) -> Option<(ListEntry<'_>, &[u8])> {
     // -------------------- header --------------------
     
     let (header, rest) = data.split_first_chunk::<HEADER_SIZE>()?;

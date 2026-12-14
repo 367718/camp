@@ -6,18 +6,6 @@ use std::{
 
 use crate::{ sys, Request };
 
-// INVARIANT: drop order required by http.sys, do not rearrange
-// url_group -> queue -> session -> api
-pub struct Server {
-    #[allow(dead_code)]
-    url_group: UrlGroup,
-    queue: Queue,
-    #[allow(dead_code)]
-    session: Session,
-    #[allow(dead_code)]
-    api: Api,
-}
-
 struct Api;
 
 struct Session {
@@ -32,6 +20,18 @@ struct UrlGroup {
     id: u64, // HTTP_OPAQUE_ID
 }
 
+// INVARIANT: drop order required by http.sys, do not rearrange
+// url_group -> queue -> session -> api
+pub struct Server {
+    #[allow(dead_code)]
+    url_group: UrlGroup,
+    queue: Queue,
+    #[allow(dead_code)]
+    session: Session,
+    #[allow(dead_code)]
+    api: Api,
+}
+
 
 // -------------------- server --------------------
 
@@ -40,9 +40,9 @@ impl Server {
     
     pub fn bind(url: &str) -> io::Result<Self> {
         let api = Api::init()?;
-        let session = Session::new()?;
-        let queue = Queue::new()?;
-        let url_group = UrlGroup::new(&session, &queue, url)?;
+        let session = Session::new(&api)?;
+        let queue = Queue::new(&api, &session)?;
+        let url_group = UrlGroup::new(&api, &session, &queue, url)?;
         
         Ok(Self { url_group, queue, session, api })
     }
@@ -121,7 +121,7 @@ impl Drop for Api {
 
 impl Session {
     
-    fn new() -> io::Result<Self> {
+    fn new(_api: &Api) -> io::Result<Self> {
         // use server API introduced in Windows Vista; previous version is deprecated
         let version = sys::HTTPAPI_VERSION_2;
         
@@ -173,7 +173,7 @@ impl Drop for Session {
 
 impl Queue {
     
-    fn new() -> io::Result<Self> {
+    fn new(_api: &Api, _session: &Session) -> io::Result<Self> {
         // use server API introduced in Windows Vista; previous version is deprecated
         let version = sys::HTTPAPI_VERSION_2;
         
@@ -230,7 +230,7 @@ impl Drop for Queue {
 
 impl UrlGroup {
     
-    fn new(session: &Session, queue: &Queue, url: &str) -> io::Result<Self> {
+    fn new(_api: &Api, session: &Session, queue: &Queue, url: &str) -> io::Result<Self> {
         if ! url.ends_with('/') {
             return Err(Error::new(ErrorKind::InvalidInput, "URL prefix must end with a trailing slash"));
         }

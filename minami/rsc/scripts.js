@@ -19,43 +19,66 @@ document.addEventListener("DOMContentLoaded", () => {
     const filterNode = document.querySelector(".filter");
     const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
     
+    const NON_ASCII_REGEX = /[^\x00-\x7f]/;
+    const DIACRITICS_REGEX = /[\u0300-\u036f]/g;
+    
     let entries = [];
+    let entryIndexByNode = new Map();
+    const selectedEntries = new Set();
+    
     let filterTimeout;
     let refreshAbortController = null;
     let lastSelectedIndex = -1;
+    let isFiltered = false;
     
     // -------------------- core functions --------------------
     
-    function getEntryText(entry, clean) {
+    function cleanText(text) {
         
-        let text = entry.textContent;
-        
-        if (clean) {
-            return text
-                // container
-                .replace(/^.+\\/, "")
-                // extension
-                .replace(/\.[^.]+$/, "")
-                // brackets and parens
-                .replace(/\[[^\]]*\]\s*|\([^\)]*\)\s*/g, "")
-                // episode number
-                .replace(/\s*-*\s*\d+\s*$/, "")
-                // stray whitespace
-                .trim();
-        }
-        
-        return text;
+        return text
+            // container
+            .replace(/^.+\\/, "")
+            // extension
+            .replace(/\.[^.]+$/, "")
+            // brackets and parens
+            .replace(/\[[^\]]*\]\s*|\([^\)]*\)\s*/g, "")
+            // episode number
+            .replace(/\s*-*\s*\d+\s*$/, "")
+            // stray whitespace
+            .trim();
         
     }
     
     function sanitize(text) {
         
+        if (! NON_ASCII_REGEX.test(text)) return text.toLowerCase();
+        
         return text
             // decompose combined characters (é => e + ´)
             .normalize("NFD")
             // remove diacritical marks (https://www.unicode.org/charts/PDF/U0300.pdf)
-            .replace(/[\u0300-\u036f]/g, "")
+            .replace(DIACRITICS_REGEX, "")
             .toLowerCase();
+        
+    }
+    
+    function clearSelection() {
+        
+        for (const entry of selectedEntries) {
+            entry.selected = false;
+            entry.node.removeAttribute("data-selected");
+        }
+        
+        selectedEntries.clear();
+        
+    }
+    
+    function getSelectedOrdered() {
+        
+        if (selectedEntries.size === 0) return [];
+        if (selectedEntries.size === 1) return [selectedEntries.values().next().value];
+        
+        return entries.filter(entry => entry.selected);
         
     }
     
@@ -63,15 +86,29 @@ document.addEventListener("DOMContentLoaded", () => {
         
         const criteria = sanitize(filterNode.value);
         
-        entries.forEach(entry => {
+        // nothing to clear and nothing to filter
+        if (criteria === "" && ! isFiltered) return;
+        
+        for (let i = 0; i < entries.length; i++) {
             
-            const match = sanitize(getEntryText(entry, false)).includes(criteria);
-            entry.toggleAttribute("data-filtered", ! match);
+            const entry = entries[i];
+            const shouldFilter = criteria !== "" && ! entry.search.includes(criteria);
+            
+            if (entry.filtered !== shouldFilter) {
+                entry.filtered = shouldFilter;
+                entry.node.toggleAttribute("data-filtered", shouldFilter);
+            }
             
             // deselect if filtered out
-            if (! match) entry.removeAttribute("data-selected");
+            if (shouldFilter && entry.selected) {
+                entry.selected = false;
+                entry.node.removeAttribute("data-selected");
+                selectedEntries.delete(entry);
+            }
             
-        });
+        }
+        
+        isFiltered = criteria !== "";
         
     }
     
@@ -91,18 +128,49 @@ document.addEventListener("DOMContentLoaded", () => {
             
             // parse
             
-            const parsed = new DOMParser().parseFromString(await response.text(), "text/html");
-            let children = Array.from(parsed.body.children);
+            const template = document.createElement("template");
+            template.innerHTML = await response.text();
+            
+            const parsedChildren = template.content.children;
+            const newEntries = new Array(parsedChildren.length);
+            
+            for (let i = 0; i < parsedChildren.length; i++) {
+                
+                const node = parsedChildren[i];
+                const text = node.textContent;
+                
+                newEntries[i] = {
+                    node,
+                    text,
+                    search: sanitize(text),
+                    childCount: node.childElementCount,
+                    filtered: false,
+                    selected: false,
+                };
+                
+            }
             
             // sort
             
-            children.sort((a, b) => a.children.length - b.children.length || collator.compare(a.textContent, b.textContent));
+            newEntries.sort((a, b) => a.childCount - b.childCount || collator.compare(a.text, b.text));
             
             // update
             
-            listNode.replaceChildren(...children);
-            entries = children;
+            const fragment = document.createDocumentFragment();
+            const newEntryIndexByNode = new Map();
+            
+            for (let i = 0; i < newEntries.length; i++) {
+                const entry = newEntries[i];
+                fragment.appendChild(entry.node);
+                newEntryIndexByNode.set(entry.node, i);
+            }
+            
+            listNode.replaceChildren(fragment);
+            entries = newEntries;
+            entryIndexByNode = newEntryIndexByNode;
+            selectedEntries.clear();
             lastSelectedIndex = -1;
+            isFiltered = false;
             
             // filter
             
@@ -114,7 +182,10 @@ document.addEventListener("DOMContentLoaded", () => {
             
             listNode.replaceChildren();
             entries = [];
+            entryIndexByNode.clear();
+            selectedEntries.clear();
             lastSelectedIndex = -1;
+            isFiltered = false;
             
             alert(error.message);
             
@@ -134,10 +205,8 @@ document.addEventListener("DOMContentLoaded", () => {
     for (const button of document.querySelectorAll(".actions > a")) {
         button.addEventListener("click", async () => {
             
-            const selected = entries.filter(entry => entry.hasAttribute("data-selected"));
-            
             // no entry was selected, bail
-            if (selected.length === 0) return;
+            if (selectedEntries.size === 0) return;
             
             // ask for confirmation
             if (button.dataset.confirm === "true" && ! confirm("Are you sure you want to proceed?")) return;
@@ -159,7 +228,9 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             
             // add every selected entry
-            selected.forEach(entry => formData.append("matcher", getEntryText(entry, false)));
+            for (const entry of getSelectedOrdered()) {
+                formData.append("matcher", entry.text);
+            }
             
             try {
                 
@@ -187,17 +258,23 @@ document.addEventListener("DOMContentLoaded", () => {
     
     listNode.addEventListener("click", (event) => {
         
-        const targetEntry = event.target.closest(".list > a");
-        if (! targetEntry || ! entries.includes(targetEntry) || ! targetEntry.checkVisibility()) return;
+        const targetNode = event.target.closest(".list > a");
+        if (! targetNode) return;
         
-        const targetIndex = entries.indexOf(targetEntry);
+        const targetIndex = entryIndexByNode.get(targetNode);
+        if (targetIndex === undefined) return;
+        
+        const targetEntry = entries[targetIndex];
+        if (targetEntry.filtered) return;
         
         if (! event.ctrlKey && ! event.shiftKey) {
             
             // select target and deselect every other entry
             
-            entries.forEach(entry => entry.removeAttribute("data-selected"));
-            targetEntry.setAttribute("data-selected", "");
+            clearSelection();
+            targetEntry.selected = true;
+            targetEntry.node.setAttribute("data-selected", "");
+            selectedEntries.add(targetEntry);
             lastSelectedIndex = targetIndex;
             
         } else if (event.ctrlKey && ! event.shiftKey) {
@@ -205,7 +282,15 @@ document.addEventListener("DOMContentLoaded", () => {
             // select target if deselected
             // deselect target if selected
             
-            targetEntry.toggleAttribute("data-selected");
+            targetEntry.selected = ! targetEntry.selected;
+            targetEntry.node.toggleAttribute("data-selected", targetEntry.selected);
+            
+            if (targetEntry.selected) {
+                selectedEntries.add(targetEntry);
+            } else {
+                selectedEntries.delete(targetEntry);
+            }
+            
             lastSelectedIndex = targetIndex;
             
         } else if (event.shiftKey) {
@@ -225,13 +310,17 @@ document.addEventListener("DOMContentLoaded", () => {
             if (start > end) [start, end] = [end, start];
             
             if (! event.ctrlKey) {
-                entries.forEach((entry) => entry.removeAttribute("data-selected"));
+                clearSelection();
             }
             
-            // "slice" does not include the element positioned at "end" index, hence the "+ 1"
-            entries.slice(start, end + 1).forEach((entry) => {
-                if (entry.checkVisibility()) entry.setAttribute("data-selected", "");
-            });
+            for (let i = start; i <= end; i++) {
+                const entry = entries[i];
+                if (! entry.filtered && ! entry.selected) {
+                    entry.selected = true;
+                    entry.node.setAttribute("data-selected", "");
+                    selectedEntries.add(entry);
+                }
+            }
             
         }
         
@@ -246,13 +335,15 @@ document.addEventListener("DOMContentLoaded", () => {
         
         if (event.ctrlKey && (event.code === "KeyC" || event.code === "KeyX")) {
             
+            if (selectedEntries.size === 0) return;
+            
             event.preventDefault();
             
             if (! navigator.clipboard) return alert("Clipboard unavailable in this context.");
             
-            const text = entries
-                .filter(entry => entry.hasAttribute("data-selected"))
-                .map(entry => getEntryText(entry, event.code === "KeyX"))
+            const clean = event.code === "KeyX";
+            const text = getSelectedOrdered()
+                .map(entry => clean ? cleanText(entry.text) : entry.text)
                 .join("\n");
             
             try {

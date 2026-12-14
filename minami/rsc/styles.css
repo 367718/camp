@@ -169,8 +169,11 @@ body {
     > a {
         
         color: var(--text-primary-color);
+        contain-intrinsic-block-size: 2.25rem;
+        content-visibility: auto;
         cursor: pointer;
         display: block;
+        height: 2.25rem;
         overflow: hidden;
         padding: 0 0.75rem;
         position: relative;

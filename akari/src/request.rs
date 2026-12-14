@@ -10,7 +10,7 @@ use crate::{
 
 // INVARIANT: drop order required by the WinHTTP API (`handle` -> `connection`), do not rearrange
 // struct members drop from top to bottom
-pub struct Request<'s> {
+pub(crate) struct Request<'s> {
     handle: WinHttpHandle,
     #[allow(dead_code)]
     connection: Connection<'s>,

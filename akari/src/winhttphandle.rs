@@ -11,8 +11,8 @@ impl WinHttpHandle {
     
     /// # Safety
     ///
-    /// `inner` is a valid, open `HINTERNET` handle whose exclusive ownership is transferred and belongs to a synchronous `Session` (no pending async operations)
-    /// any parent `HINTERNET` handle must outlive the `WinHttpHandle` (not be closed before `WinHttpHandle` is dropped)
+    /// 1. `inner` is a valid, open `HINTERNET` handle whose exclusive ownership is transferred and belongs to a synchronous `Session` (no pending async operations)
+    /// 2. any parent `HINTERNET` handle must outlive the `WinHttpHandle` (not be closed before `WinHttpHandle` is dropped)
     pub(crate) unsafe fn from_raw(inner: NonNull<c_void>) -> Self {
         Self(inner)
     }
