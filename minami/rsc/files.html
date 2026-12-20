@@ -21,9 +21,9 @@
         <div class="toolbar">
             
             <div class="actions">
-                <a data-url="/files/play" data-confirm="false" data-key="false" data-value="false" data-refresh="false">Play</a>
-                <a data-url="/files/folder" data-confirm="false" data-key="true" data-value="false" data-refresh="true">Folder</a>
-                <a data-url="/files/trash" data-confirm="true" data-key="false" data-value="false" data-refresh="true">Trash</a>
+                <button data-action="/files/play">Play</button>
+                <button data-action="/files/folder" data-key data-refresh>Folder</button>
+                <button data-action="/files/trash" data-confirm data-refresh>Trash</button>
             </div>
             
             <input type="text" class="filter" placeholder="Filter">

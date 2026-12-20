@@ -21,9 +21,9 @@
         <div class="toolbar">
             
             <div class="actions">
-                <a data-url="/watchlist/insert" data-confirm="false" data-key="true" data-value="true" data-refresh="true">Insert</a>
-                <a data-url="/watchlist/update" data-confirm="false" data-key="false" data-value="true" data-refresh="true">Update</a>
-                <a data-url="/watchlist/delete" data-confirm="true" data-key="false" data-value="false" data-refresh="true">Delete</a>
+                <button data-action="/watchlist/insert" data-key data-value data-refresh>Insert</button>
+                <button data-action="/watchlist/update" data-value data-refresh>Update</button>
+                <button data-action="/watchlist/delete" data-confirm data-refresh>Delete</button>
             </div>
             
             <input type="text" class="filter" placeholder="Filter">

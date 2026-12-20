@@ -202,26 +202,25 @@ document.addEventListener("DOMContentLoaded", () => {
     
     // actions
     
-    for (const button of document.querySelectorAll(".actions > a")) {
+    for (const button of document.querySelectorAll(".actions > button")) {
         button.addEventListener("click", async () => {
             
-            // no entry was selected, bail
-            if (selectedEntries.size === 0) return;
+            const has = (flag) => flag in button.dataset;
             
             // ask for confirmation
-            if (button.dataset.confirm === "true" && ! confirm("Are you sure you want to proceed?")) return;
+            if (has("confirm") && ! confirm("Are you sure you want to proceed?")) return;
             
             const formData = new FormData();
             
             // ask for key
-            if (button.dataset.key === "true") {
+            if (has("key")) {
                 const key = prompt("The requested action requires a key");
                 if (key === null) return;
                 formData.append("key", key);
             }
             
             // ask for value
-            if (button.dataset.value === "true") {
+            if (has("value")) {
                 const value = prompt("The requested action requires a value");
                 if (value === null) return;
                 formData.append("value", value);
@@ -232,15 +231,21 @@ document.addEventListener("DOMContentLoaded", () => {
                 formData.append("matcher", entry.text);
             }
             
+            button.disabled = true;
+            
             try {
                 
-                const response = await fetch(button.dataset.url, { method: "POST", body: formData });
+                const response = await fetch(button.dataset.action, { method: "POST", body: formData });
                 if (! response.ok) throw new Error(await response.text());
-                if (button.dataset.refresh === "true") refreshList();
+                if (has("refresh")) refreshList();
                 
             } catch (error) {
                 
                 alert(error.message);
+                
+            } finally {
+                
+                button.disabled = false;
                 
             }
             

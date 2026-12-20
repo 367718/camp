@@ -100,19 +100,27 @@ body {
         display: flex;
         user-select: none;
         
-        > a {
+        > button {
             
+            background: none;
+            border: none;
             color: var(--text-primary-color);
             cursor: pointer;
+            font: inherit;
             min-width: 6.25rem;
+            outline: none;
             padding: 0.75rem;
             text-align: center;
-            text-decoration: none;
             transition: background-color 0.15s ease;
             white-space: nowrap;
             
-            &:hover {
+            &:hover:not(:disabled) {
                 background-color: color-mix(in srgb, var(--accent-color) 65%, var(--secondary-color));
+            }
+            
+            &:disabled {
+                cursor: default;
+                opacity: 0.5;
             }
             
         }
